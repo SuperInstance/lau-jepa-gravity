@@ -1,10 +1,11 @@
 [package]
 name = "lau-jepa-gravity"
-version = "0.1.1"
+version = "0.2.0"
+exclude = ["AGENT.md", "memory/"]
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SuperInstance/lau-jepa-gravity"
-description = "JEPA gravity system — room-based gravity values that algorithmically adjust model parameters"
+description = "Keyword style scoring and a per-room moving average that picks preset LLM parameters (no JEPA model)"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

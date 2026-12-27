@@ -1,6 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// Most signals or outcomes kept per room; older ones are dropped.
+pub const MAX_HISTORY: usize = 1000;
+/// Most placeholder responses returned at once.
+pub const MAX_VARIATIONS: usize = 1000;
+
 // ─── Core Primitive ───────────────────────────────────────────────────────────
 
 /// THE single number — the gravity value that captures "what shape of response works here"
@@ -27,6 +32,9 @@ impl Gravity {
     }
 
     pub fn from_value(value: f64) -> Self {
+        if value.is_nan() {
+            return Self::new();
+        }
         Self {
             value: value.clamp(-1.0, 1.0),
             confidence: 0.5,
@@ -35,7 +43,10 @@ impl Gravity {
     }
 
     /// Update gravity based on an interaction signal using exponential moving average
-    pub fn update(&mut self, signal: f64) {
+    pub fn update(&mut self, signal: f64) -> bool {
+        if !signal.is_finite() {
+            return false;
+        }
         let alpha = if self.sample_count == 0 {
             1.0
         } else {
@@ -43,9 +54,9 @@ impl Gravity {
         };
         self.value = self.value * (1.0 - alpha) + signal.clamp(-1.0, 1.0) * alpha;
         self.value = self.value.clamp(-1.0, 1.0);
-        self.sample_count += 1;
-        // Confidence approaches 1.0 with more samples, decays slightly with each update
+        self.sample_count = self.sample_count.saturating_add(1);
         self.confidence = (1.0 - (1.0 / (self.sample_count as f64 + 1.0))).min(1.0);
+        true
     }
 
     pub fn is_playful(&self) -> bool {
@@ -66,6 +77,9 @@ impl Gravity {
 
     /// Move gravity toward a target by a fraction (strength 0.0–1.0)
     pub fn nudge_toward(&mut self, target: &Gravity, strength: f64) {
+        if strength.is_nan() || !target.value.is_finite() {
+            return;
+        }
         let strength = strength.clamp(0.0, 1.0);
         self.value = self.value + (target.value - self.value) * strength;
         self.value = self.value.clamp(-1.0, 1.0);
@@ -117,20 +131,45 @@ impl GravitySignal {
     }
 
     fn detect_style(text: &str) -> UserStyle {
+        if text.trim().is_empty() {
+            return UserStyle::Mixed;
+        }
         let lower = text.to_lowercase();
-        let len = text.len().max(1);
+        let len = text.chars().count();
+        // Words and phrases are matched whole, with common endings: "pun" does
+        // not match "punctual", and "how" does not match "show".
+        let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).collect();
+        let spaced: String = format!(
+            " {} ",
+            words
+                .iter()
+                .filter(|w| !w.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let has = |key: &str| {
+            if key.contains(' ') {
+                return spaced.contains(&format!(" {key} "));
+            }
+            words.iter().any(|w| {
+                w.strip_prefix(key).is_some_and(|end| {
+                    ["", "s", "es", "d", "ed", "ing", "ging", "ged"].contains(&end)
+                })
+            })
+        };
 
         // Heuristic scoring
         let playful_score = {
             let mut s = 0.0;
-            if lower.contains("lol")
-                || lower.contains("haha")
+            if has("lol")
+                || words.iter().any(|w| w.starts_with("haha"))
                 || lower.contains("😂")
                 || lower.contains("😄")
             {
                 s += 2.0;
             }
-            if lower.contains("pun") || lower.contains("joke") || lower.contains("funny") {
+            if has("pun") || has("joke") || has("funny") {
                 s += 1.5;
             }
             if lower.contains("!") && lower.matches('!').count() > 2 {
@@ -141,21 +180,13 @@ impl GravitySignal {
 
         let precise_score = {
             let mut s = 0.0;
-            if lower.contains("exactly")
-                || lower.contains("precisely")
-                || lower.contains("specifically")
-            {
+            if has("exactly") || has("precisely") || has("specifically") {
                 s += 2.0;
             }
-            if lower.contains("error")
-                || lower.contains("bug")
-                || lower.contains("fix")
-                || lower.contains("debug")
-            {
+            if has("error") || has("bug") || has("fix") || has("debug") {
                 s += 1.5;
             }
-            if lower.contains("calculate") || lower.contains("measure") || lower.contains("define")
-            {
+            if has("calculate") || has("measure") || has("define") {
                 s += 1.5;
             }
             // Short, command-like text
@@ -167,16 +198,10 @@ impl GravitySignal {
 
         let narrative_score = {
             let mut s = 0.0;
-            if lower.contains("story")
-                || lower.contains("imagine")
-                || lower.contains("picture this")
-            {
+            if has("story") || has("imagine") || has("picture this") {
                 s += 2.0;
             }
-            if lower.contains("once upon")
-                || lower.contains("suddenly")
-                || lower.contains("meanwhile")
-            {
+            if has("once upon") || has("suddenly") || has("meanwhile") {
                 s += 2.0;
             }
             if len > 200 {
@@ -193,7 +218,7 @@ impl GravitySignal {
             } else if q_count >= 1 {
                 s += 1.0;
             }
-            if lower.contains("why") || lower.contains("how") || lower.contains("what if") {
+            if has("why") || has("how") || has("what if") {
                 s += 1.0;
             }
             s
@@ -277,7 +302,12 @@ pub struct ModelParams {
 
 impl ModelParams {
     pub fn from_gravity(gravity: &Gravity) -> Self {
-        let v = gravity.value;
+        // A NaN value set by hand is treated as balanced.
+        let v = if gravity.value.is_nan() {
+            0.0
+        } else {
+            gravity.value
+        };
         match v {
             v if v < -0.6 => Self {
                 temperature: 0.3,
@@ -329,7 +359,11 @@ impl ModelParams {
 
     /// Blend two param sets with weight (0.0 = all self, 1.0 = all other)
     pub fn merge(&self, other: &ModelParams, weight: f64) -> ModelParams {
-        let w = weight.clamp(0.0, 1.0);
+        let w = if weight.is_nan() {
+            0.0
+        } else {
+            weight.clamp(0.0, 1.0)
+        };
         ModelParams {
             temperature: self.temperature * (1.0 - w) + other.temperature * w,
             max_tokens: ((self.max_tokens as f64) * (1.0 - w) + (other.max_tokens as f64) * w)
@@ -386,26 +420,49 @@ impl RoomGravity {
         }
     }
 
-    pub fn record_interaction(&mut self, signal: &GravitySignal) {
+    /// Returns false, recording nothing, when `response_success` is not in
+    /// 0.0..=1.0. The history keeps the newest [`MAX_HISTORY`] signals.
+    pub fn record_interaction(&mut self, signal: &GravitySignal) -> bool {
+        if !(0.0..=1.0).contains(&signal.response_success) {
+            return false;
+        }
         let combined = signal.style_value() * signal.response_success;
         self.gravity.update(combined);
         self.effective_params = ModelParams::from_gravity(&self.gravity);
         self.interaction_history.push(signal.clone());
+        let excess = self.interaction_history.len().saturating_sub(MAX_HISTORY);
+        self.interaction_history.drain(..excess);
+        true
     }
 
     pub fn current_params(&self) -> ModelParams {
         self.effective_params.clone()
     }
 
+    /// Mean `response_success` of the last five interactions, or `None` when
+    /// fewer than five are held.
+    pub fn recent_success(&self) -> Option<f64> {
+        let last = self.interaction_history.rchunks_exact(5).next()?;
+        Some(last.iter().map(|s| s.response_success).sum::<f64>() / 5.0)
+    }
+
+    /// True after more than five samples when the recent responses mostly
+    /// failed (recent success below 0.3), or when `confidence` has been set
+    /// below 0.3. Updates alone never leave confidence that low.
     pub fn should_escalate(&self) -> bool {
-        self.gravity.confidence < 0.3 && self.gravity.sample_count > 5
+        self.gravity.sample_count > 5
+            && (self.gravity.confidence < 0.3 || self.recent_success().is_some_and(|s| s < 0.3))
     }
 
     pub fn decay(&mut self) {
-        self.gravity.value *= 1.0 - self.decay_rate;
+        if !self.decay_rate.is_finite() {
+            return;
+        }
+        self.gravity.value *= 1.0 - self.decay_rate.clamp(0.0, 1.0);
         if self.gravity.value.abs() < 0.001 {
             self.gravity.value = 0.0;
         }
+        self.effective_params = ModelParams::from_gravity(&self.gravity);
     }
 
     pub fn snapshot(&self) -> GravitySnapshot {
@@ -488,11 +545,13 @@ impl GravityField {
             .or_insert_with(|| RoomGravity::new(room_id));
     }
 
-    pub fn record(&mut self, room_id: &str, signal: &GravitySignal) {
+    /// Returns false when the signal is rejected; see
+    /// [`RoomGravity::record_interaction`].
+    pub fn record(&mut self, room_id: &str, signal: &GravitySignal) -> bool {
         self.register_room(room_id);
-        if let Some(room) = self.rooms.get_mut(room_id) {
-            room.record_interaction(signal);
-        }
+        self.rooms
+            .get_mut(room_id)
+            .is_some_and(|room| room.record_interaction(signal))
     }
 
     pub fn gravity_of(&self, room_id: &str) -> Option<f64> {
@@ -500,12 +559,15 @@ impl GravityField {
     }
 
     pub fn closest_room(&self, target_gravity: f64) -> Option<String> {
+        if !target_gravity.is_finite() {
+            return None;
+        }
         self.rooms
             .iter()
             .min_by(|a, b| {
                 let da = (a.1.gravity.value - target_gravity).abs();
                 let db = (b.1.gravity.value - target_gravity).abs();
-                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                da.total_cmp(&db).then_with(|| a.0.cmp(b.0))
             })
             .map(|(id, _)| id.clone())
     }
@@ -518,7 +580,7 @@ impl GravityField {
             .iter()
             .map(|(id, r)| (id.clone(), (r.gravity.value - target).abs()))
             .collect();
-        ranked.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         ranked.into_iter().map(|(id, _)| id).collect()
     }
 
@@ -540,7 +602,7 @@ impl GravityField {
             .filter(|(id, _)| id.as_str() != room_id)
             .map(|(id, r)| (id.clone(), (r.gravity.value - base).abs()))
             .collect();
-        v.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        v.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         v
     }
 
@@ -595,8 +657,8 @@ impl GravityField {
             .max_by(|a, b| {
                 a.1.gravity
                     .value
-                    .partial_cmp(&b.1.gravity.value)
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .total_cmp(&b.1.gravity.value)
+                    .then_with(|| a.0.cmp(b.0))
             })
             .map(|(id, _)| id.clone());
         let most_serious = self
@@ -606,8 +668,8 @@ impl GravityField {
             .min_by(|a, b| {
                 a.1.gravity
                     .value
-                    .partial_cmp(&b.1.gravity.value)
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .total_cmp(&b.1.gravity.value)
+                    .then_with(|| a.0.cmp(b.0))
             })
             .map(|(id, _)| id.clone());
         GravityFieldSummary {
@@ -632,11 +694,14 @@ impl GravityField {
                 c if c <= 0.6 => "Somewhat Playful".into(),
                 _ => "Very Playful".into(),
             };
+            // Each room belongs to the one center nearest to it.
             for (id, r) in &self.rooms {
-                if (r.gravity.value - center).abs() <= 0.2 {
+                let off = |c: f64| (r.gravity.value - c).abs();
+                if centers.iter().min_by(|a, b| off(**a).total_cmp(&off(**b))) == Some(&center) {
                     cluster.add_room(id);
                 }
             }
+            cluster.rooms.sort();
             if !cluster.rooms.is_empty() {
                 clusters.push(cluster);
             }
@@ -668,21 +733,26 @@ impl PhoneAFriend {
     }
 
     pub fn should_call(&self, room_gravity: &RoomGravity) -> bool {
-        room_gravity.gravity.confidence < self.escalation_threshold
-            && self.call_count < self.call_limit
+        self.call_count < self.call_limit
             && room_gravity.gravity.sample_count > 3
+            && (room_gravity.gravity.confidence < self.escalation_threshold
+                || room_gravity
+                    .recent_success()
+                    .is_some_and(|s| s < self.escalation_threshold))
     }
 
     pub fn record_call(&mut self) {
-        self.call_count += 1;
+        self.call_count = self.call_count.saturating_add(1);
     }
 
     pub fn calls_remaining(&self) -> u32 {
         self.call_limit.saturating_sub(self.call_count)
     }
 
+    /// Placeholder strings for wiring up a caller: no model is called. At most
+    /// [`MAX_VARIATIONS`] are returned.
     pub fn simulate_responses(&self, prompt: &str, variations: usize) -> Vec<SimulatedResponse> {
-        (0..variations)
+        (0..variations.min(MAX_VARIATIONS))
             .map(|i| SimulatedResponse::new(prompt, &format!("variation_{} of {}", i + 1, prompt)))
             .collect()
     }
@@ -757,7 +827,11 @@ impl MandelbrotZoom {
         efficiency > 0.9 && self.current_depth > 1
     }
 
+    /// Returns nothing, changing nothing, at depth 20.
     pub fn zoom_in(&mut self) -> Vec<Decomposition> {
+        if self.current_depth >= 20 {
+            return Vec::new();
+        }
         self.current_depth += 1;
         self.min_tile_size = (1.0 / (self.current_depth as f64)).max(0.001);
         let subs = ["α", "β", "γ", "δ"];
@@ -827,8 +901,11 @@ impl ProgressiveGeneration {
     }
 
     pub fn record_success(&mut self, model: &str, success: bool) {
-        *self.model_usage.entry(model.to_string()).or_insert(0) += 1;
+        let used = self.model_usage.entry(model.to_string()).or_insert(0);
+        *used = used.saturating_add(1);
         self.success_history.push(success);
+        let excess = self.success_history.len().saturating_sub(MAX_HISTORY);
+        self.success_history.drain(..excess);
     }
 
     pub fn promote(&mut self) {
