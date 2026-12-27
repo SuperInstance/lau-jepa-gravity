@@ -19,7 +19,11 @@ impl Default for Gravity {
 
 impl Gravity {
     pub fn new() -> Self {
-        Self { value: 0.0, confidence: 0.0, sample_count: 0 }
+        Self {
+            value: 0.0,
+            confidence: 0.0,
+            sample_count: 0,
+        }
     }
 
     pub fn from_value(value: f64) -> Self {
@@ -32,7 +36,11 @@ impl Gravity {
 
     /// Update gravity based on an interaction signal using exponential moving average
     pub fn update(&mut self, signal: f64) {
-        let alpha = if self.sample_count == 0 { 1.0 } else { 1.0 / (self.sample_count as f64 + 1.0).min(10.0) };
+        let alpha = if self.sample_count == 0 {
+            1.0
+        } else {
+            1.0 / (self.sample_count as f64 + 1.0).min(10.0)
+        };
         self.value = self.value * (1.0 - alpha) + signal.clamp(-1.0, 1.0) * alpha;
         self.value = self.value.clamp(-1.0, 1.0);
         self.sample_count += 1;
@@ -115,44 +123,97 @@ impl GravitySignal {
         // Heuristic scoring
         let playful_score = {
             let mut s = 0.0;
-            if lower.contains("lol") || lower.contains("haha") || lower.contains("😂") || lower.contains("😄") { s += 2.0; }
-            if lower.contains("pun") || lower.contains("joke") || lower.contains("funny") { s += 1.5; }
-            if lower.contains("!") && lower.matches('!').count() > 2 { s += 1.0; }
+            if lower.contains("lol")
+                || lower.contains("haha")
+                || lower.contains("😂")
+                || lower.contains("😄")
+            {
+                s += 2.0;
+            }
+            if lower.contains("pun") || lower.contains("joke") || lower.contains("funny") {
+                s += 1.5;
+            }
+            if lower.contains("!") && lower.matches('!').count() > 2 {
+                s += 1.0;
+            }
             s
         };
 
         let precise_score = {
             let mut s = 0.0;
-            if lower.contains("exactly") || lower.contains("precisely") || lower.contains("specifically") { s += 2.0; }
-            if lower.contains("error") || lower.contains("bug") || lower.contains("fix") || lower.contains("debug") { s += 1.5; }
-            if lower.contains("calculate") || lower.contains("measure") || lower.contains("define") { s += 1.5; }
+            if lower.contains("exactly")
+                || lower.contains("precisely")
+                || lower.contains("specifically")
+            {
+                s += 2.0;
+            }
+            if lower.contains("error")
+                || lower.contains("bug")
+                || lower.contains("fix")
+                || lower.contains("debug")
+            {
+                s += 1.5;
+            }
+            if lower.contains("calculate") || lower.contains("measure") || lower.contains("define")
+            {
+                s += 1.5;
+            }
             // Short, command-like text
-            if len < 30 { s += 0.5; }
+            if len < 30 {
+                s += 0.5;
+            }
             s
         };
 
         let narrative_score = {
             let mut s = 0.0;
-            if lower.contains("story") || lower.contains("imagine") || lower.contains("picture this") { s += 2.0; }
-            if lower.contains("once upon") || lower.contains("suddenly") || lower.contains("meanwhile") { s += 2.0; }
-            if len > 200 { s += 1.0; }
+            if lower.contains("story")
+                || lower.contains("imagine")
+                || lower.contains("picture this")
+            {
+                s += 2.0;
+            }
+            if lower.contains("once upon")
+                || lower.contains("suddenly")
+                || lower.contains("meanwhile")
+            {
+                s += 2.0;
+            }
+            if len > 200 {
+                s += 1.0;
+            }
             s
         };
 
         let socratic_score = {
             let mut s = 0.0;
             let q_count = lower.matches('?').count();
-            if q_count >= 3 { s += 2.0; }
-            else if q_count >= 1 { s += 1.0; }
-            if lower.contains("why") || lower.contains("how") || lower.contains("what if") { s += 1.0; }
+            if q_count >= 3 {
+                s += 2.0;
+            } else if q_count >= 1 {
+                s += 1.0;
+            }
+            if lower.contains("why") || lower.contains("how") || lower.contains("what if") {
+                s += 1.0;
+            }
             s
         };
 
         let direct_score = {
             let mut s = 0.0;
-            if len < 15 { s += 2.0; }
-            if lower.starts_with("do ") || lower.starts_with("get ") || lower.starts_with("show ") || lower.starts_with("tell ") { s += 1.5; }
-            if !lower.contains('.') && !lower.contains('?') && !lower.contains('!') && len < 20 { s += 1.0; }
+            if len < 15 {
+                s += 2.0;
+            }
+            if lower.starts_with("do ")
+                || lower.starts_with("get ")
+                || lower.starts_with("show ")
+                || lower.starts_with("tell ")
+            {
+                s += 1.5;
+            }
+            if !lower.contains('.') && !lower.contains('?') && !lower.contains('!') && len < 20 {
+                s += 1.0;
+            }
             s
         };
 
@@ -271,20 +332,33 @@ impl ModelParams {
         let w = weight.clamp(0.0, 1.0);
         ModelParams {
             temperature: self.temperature * (1.0 - w) + other.temperature * w,
-            max_tokens: ((self.max_tokens as f64) * (1.0 - w) + (other.max_tokens as f64) * w) as u32,
-            system_prompt_style: if w < 0.5 { self.system_prompt_style } else { other.system_prompt_style },
+            max_tokens: ((self.max_tokens as f64) * (1.0 - w) + (other.max_tokens as f64) * w)
+                as u32,
+            system_prompt_style: if w < 0.5 {
+                self.system_prompt_style
+            } else {
+                other.system_prompt_style
+            },
             top_p: self.top_p * (1.0 - w) + other.top_p * w,
             frequency_penalty: self.frequency_penalty * (1.0 - w) + other.frequency_penalty * w,
             presence_penalty: self.presence_penalty * (1.0 - w) + other.presence_penalty * w,
-            seed_options: if w < 0.5 { self.seed_options.clone() } else { other.seed_options.clone() },
+            seed_options: if w < 0.5 {
+                self.seed_options.clone()
+            } else {
+                other.seed_options.clone()
+            },
         }
     }
 
     pub fn validate(&self) -> bool {
-        self.temperature >= 0.0 && self.temperature <= 2.0
-            && self.top_p >= 0.0 && self.top_p <= 1.0
-            && self.frequency_penalty >= -2.0 && self.frequency_penalty <= 2.0
-            && self.presence_penalty >= -2.0 && self.presence_penalty <= 2.0
+        self.temperature >= 0.0
+            && self.temperature <= 2.0
+            && self.top_p >= 0.0
+            && self.top_p <= 1.0
+            && self.frequency_penalty >= -2.0
+            && self.frequency_penalty <= 2.0
+            && self.presence_penalty >= -2.0
+            && self.presence_penalty <= 2.0
     }
 }
 
@@ -402,11 +476,15 @@ pub struct GravityField {
 
 impl GravityField {
     pub fn new() -> Self {
-        Self { rooms: HashMap::new(), tick: 0 }
+        Self {
+            rooms: HashMap::new(),
+            tick: 0,
+        }
     }
 
     pub fn register_room(&mut self, room_id: &str) {
-        self.rooms.entry(room_id.to_string())
+        self.rooms
+            .entry(room_id.to_string())
             .or_insert_with(|| RoomGravity::new(room_id));
     }
 
@@ -422,7 +500,8 @@ impl GravityField {
     }
 
     pub fn closest_room(&self, target_gravity: f64) -> Option<String> {
-        self.rooms.iter()
+        self.rooms
+            .iter()
             .min_by(|a, b| {
                 let da = (a.1.gravity.value - target_gravity).abs();
                 let db = (b.1.gravity.value - target_gravity).abs();
@@ -434,7 +513,9 @@ impl GravityField {
     /// Route a signal to rooms ordered by how well their gravity matches
     pub fn route_signal(&self, signal: &GravitySignal) -> Vec<String> {
         let target = signal.style_value();
-        let mut ranked: Vec<(String, f64)> = self.rooms.iter()
+        let mut ranked: Vec<(String, f64)> = self
+            .rooms
+            .iter()
             .map(|(id, r)| (id.clone(), (r.gravity.value - target).abs()))
             .collect();
         ranked.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -442,7 +523,10 @@ impl GravityField {
     }
 
     pub fn gravity_map(&self) -> HashMap<String, f64> {
-        self.rooms.iter().map(|(id, r)| (id.clone(), r.gravity.value)).collect()
+        self.rooms
+            .iter()
+            .map(|(id, r)| (id.clone(), r.gravity.value))
+            .collect()
     }
 
     pub fn gravity_gradient(&self, room_id: &str) -> Vec<(String, f64)> {
@@ -450,7 +534,9 @@ impl GravityField {
             Some(r) => r.gravity.value,
             None => return Vec::new(),
         };
-        let mut v: Vec<(String, f64)> = self.rooms.iter()
+        let mut v: Vec<(String, f64)> = self
+            .rooms
+            .iter()
             .filter(|(id, _)| id.as_str() != room_id)
             .map(|(id, r)| (id.clone(), (r.gravity.value - base).abs()))
             .collect();
@@ -460,13 +546,16 @@ impl GravityField {
 
     /// Shannon-style entropy across room gravities
     pub fn field_entropy(&self) -> f64 {
-        if self.rooms.is_empty() { return 0.0; }
+        if self.rooms.is_empty() {
+            return 0.0;
+        }
         let n = self.rooms.len() as f64;
         // Bin into 10 buckets from -1 to 1
         let bucket_count = 10usize;
         let mut buckets = vec![0usize; bucket_count];
         for r in self.rooms.values() {
-            let idx = (((r.gravity.value + 1.0) / 2.0) * (bucket_count as f64 - 1.0)).round() as usize;
+            let idx =
+                (((r.gravity.value + 1.0) / 2.0) * (bucket_count as f64 - 1.0)).round() as usize;
             let idx = idx.min(bucket_count - 1);
             buckets[idx] += 1;
         }
@@ -486,20 +575,40 @@ impl GravityField {
             room.decay();
         }
         // Prune rooms that have decayed to zero and have no history
-        self.rooms.retain(|_, r| !(r.gravity.value == 0.0 && r.interaction_history.is_empty() && r.gravity.sample_count > 10));
+        self.rooms.retain(|_, r| {
+            !(r.gravity.value == 0.0
+                && r.interaction_history.is_empty()
+                && r.gravity.sample_count > 10)
+        });
     }
 
     pub fn field_summary(&self) -> GravityFieldSummary {
-        let avg = if self.rooms.is_empty() { 0.0 } else {
+        let avg = if self.rooms.is_empty() {
+            0.0
+        } else {
             self.rooms.values().map(|r| r.gravity.value).sum::<f64>() / self.rooms.len() as f64
         };
-        let most_playful = self.rooms.iter()
+        let most_playful = self
+            .rooms
+            .iter()
             .filter(|(_, r)| r.gravity.is_playful())
-            .max_by(|a, b| a.1.gravity.value.partial_cmp(&b.1.gravity.value).unwrap_or(std::cmp::Ordering::Equal))
+            .max_by(|a, b| {
+                a.1.gravity
+                    .value
+                    .partial_cmp(&b.1.gravity.value)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .map(|(id, _)| id.clone());
-        let most_serious = self.rooms.iter()
+        let most_serious = self
+            .rooms
+            .iter()
             .filter(|(_, r)| r.gravity.is_serious())
-            .min_by(|a, b| a.1.gravity.value.partial_cmp(&b.1.gravity.value).unwrap_or(std::cmp::Ordering::Equal))
+            .min_by(|a, b| {
+                a.1.gravity
+                    .value
+                    .partial_cmp(&b.1.gravity.value)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .map(|(id, _)| id.clone());
         GravityFieldSummary {
             room_count: self.rooms.len(),
@@ -573,9 +682,9 @@ impl PhoneAFriend {
     }
 
     pub fn simulate_responses(&self, prompt: &str, variations: usize) -> Vec<SimulatedResponse> {
-        (0..variations).map(|i| {
-            SimulatedResponse::new(prompt, &format!("variation_{} of {}", i + 1, prompt))
-        }).collect()
+        (0..variations)
+            .map(|i| SimulatedResponse::new(prompt, &format!("variation_{} of {}", i + 1, prompt)))
+            .collect()
     }
 }
 
@@ -631,7 +740,9 @@ impl MandelbrotZoom {
 
     /// Estimate irreducible complexity from interactions and patterns
     pub fn measure_complexity(&mut self, interactions: usize, unique_patterns: usize) -> f64 {
-        let interaction_density = if interactions == 0 { 0.0 } else {
+        let interaction_density = if interactions == 0 {
+            0.0
+        } else {
             unique_patterns as f64 / interactions as f64
         };
         self.min_tile_size = (1.0 / (self.current_depth as f64)).max(0.001);
@@ -650,11 +761,14 @@ impl MandelbrotZoom {
         self.current_depth += 1;
         self.min_tile_size = (1.0 / (self.current_depth as f64)).max(0.001);
         let subs = ["α", "β", "γ", "δ"];
-        let decomp: Vec<Decomposition> = subs.iter().map(|&s| Decomposition {
-            name: format!("{}_d{}_{}", self.room_id, self.current_depth, s),
-            depth: self.current_depth,
-            complexity: self.min_tile_size,
-        }).collect();
+        let decomp: Vec<Decomposition> = subs
+            .iter()
+            .map(|&s| Decomposition {
+                name: format!("{}_d{}_{}", self.room_id, self.current_depth, s),
+                depth: self.current_depth,
+                complexity: self.min_tile_size,
+            })
+            .collect();
         self.decompositions.extend(decomp.clone());
         decomp
     }
@@ -663,7 +777,8 @@ impl MandelbrotZoom {
         if self.current_depth > 1 {
             self.current_depth -= 1;
             self.min_tile_size = (1.0 / (self.current_depth as f64)).max(0.001);
-            self.decompositions.retain(|d| d.depth <= self.current_depth);
+            self.decompositions
+                .retain(|d| d.depth <= self.current_depth);
         }
     }
 
@@ -674,7 +789,10 @@ impl MandelbrotZoom {
     pub fn depth_report(&self) -> String {
         format!(
             "Room {} — depth: {}, tile_size: {:.4}, decompositions: {}",
-            self.room_id, self.current_depth, self.min_tile_size, self.decompositions.len()
+            self.room_id,
+            self.current_depth,
+            self.min_tile_size,
+            self.decompositions.len()
         )
     }
 }
@@ -726,7 +844,9 @@ impl ProgressiveGeneration {
     }
 
     pub fn model_efficiency(&self) -> f64 {
-        if self.success_history.is_empty() { return 0.0; }
+        if self.success_history.is_empty() {
+            return 0.0;
+        }
         let successes = self.success_history.iter().filter(|&&s| s).count();
         successes as f64 / self.success_history.len() as f64
     }
@@ -833,12 +953,66 @@ mod tests {
 
     #[test]
     fn signal_style_values() {
-        assert_eq!(GravitySignal { user_style: UserStyle::Playful, response_success: 1.0, timestamp: 0, context: String::new() }.style_value(), 0.8);
-        assert_eq!(GravitySignal { user_style: UserStyle::Precise, response_success: 1.0, timestamp: 0, context: String::new() }.style_value(), -0.8);
-        assert_eq!(GravitySignal { user_style: UserStyle::Narrative, response_success: 1.0, timestamp: 0, context: String::new() }.style_value(), 0.3);
-        assert_eq!(GravitySignal { user_style: UserStyle::Direct, response_success: 1.0, timestamp: 0, context: String::new() }.style_value(), -0.3);
-        assert_eq!(GravitySignal { user_style: UserStyle::Socratic, response_success: 1.0, timestamp: 0, context: String::new() }.style_value(), 0.0);
-        assert_eq!(GravitySignal { user_style: UserStyle::Mixed, response_success: 1.0, timestamp: 0, context: String::new() }.style_value(), 0.0);
+        assert_eq!(
+            GravitySignal {
+                user_style: UserStyle::Playful,
+                response_success: 1.0,
+                timestamp: 0,
+                context: String::new()
+            }
+            .style_value(),
+            0.8
+        );
+        assert_eq!(
+            GravitySignal {
+                user_style: UserStyle::Precise,
+                response_success: 1.0,
+                timestamp: 0,
+                context: String::new()
+            }
+            .style_value(),
+            -0.8
+        );
+        assert_eq!(
+            GravitySignal {
+                user_style: UserStyle::Narrative,
+                response_success: 1.0,
+                timestamp: 0,
+                context: String::new()
+            }
+            .style_value(),
+            0.3
+        );
+        assert_eq!(
+            GravitySignal {
+                user_style: UserStyle::Direct,
+                response_success: 1.0,
+                timestamp: 0,
+                context: String::new()
+            }
+            .style_value(),
+            -0.3
+        );
+        assert_eq!(
+            GravitySignal {
+                user_style: UserStyle::Socratic,
+                response_success: 1.0,
+                timestamp: 0,
+                context: String::new()
+            }
+            .style_value(),
+            0.0
+        );
+        assert_eq!(
+            GravitySignal {
+                user_style: UserStyle::Mixed,
+                response_success: 1.0,
+                timestamp: 0,
+                context: String::new()
+            }
+            .style_value(),
+            0.0
+        );
     }
 
     #[test]
@@ -855,7 +1029,8 @@ mod tests {
 
     #[test]
     fn signal_detects_socratic() {
-        let s = GravitySignal::from_text("why? how? what if we did it differently? could you explain?");
+        let s =
+            GravitySignal::from_text("why? how? what if we did it differently? could you explain?");
         assert_eq!(s.user_style, UserStyle::Socratic);
     }
 
@@ -952,7 +1127,12 @@ mod tests {
     #[test]
     fn room_gravity_record_interaction() {
         let mut r = RoomGravity::new("room1");
-        let signal = GravitySignal { user_style: UserStyle::Playful, response_success: 1.0, timestamp: 1, context: "lol".into() };
+        let signal = GravitySignal {
+            user_style: UserStyle::Playful,
+            response_success: 1.0,
+            timestamp: 1,
+            context: "lol".into(),
+        };
         r.record_interaction(&signal);
         assert_eq!(r.interaction_history.len(), 1);
         assert!(r.gravity.value > 0.0);
@@ -1004,7 +1184,12 @@ mod tests {
     #[test]
     fn field_record() {
         let mut f = GravityField::new();
-        let sig = GravitySignal { user_style: UserStyle::Precise, response_success: 1.0, timestamp: 0, context: String::new() };
+        let sig = GravitySignal {
+            user_style: UserStyle::Precise,
+            response_success: 1.0,
+            timestamp: 0,
+            context: String::new(),
+        };
         f.record("r1", &sig);
         assert!(f.gravity_of("r1").unwrap() < 0.0);
     }
@@ -1033,7 +1218,12 @@ mod tests {
         f.rooms.get_mut("serious").unwrap().gravity.value = -0.8;
         f.register_room("playful");
         f.rooms.get_mut("playful").unwrap().gravity.value = 0.8;
-        let sig = GravitySignal { user_style: UserStyle::Playful, response_success: 1.0, timestamp: 0, context: String::new() };
+        let sig = GravitySignal {
+            user_style: UserStyle::Playful,
+            response_success: 1.0,
+            timestamp: 0,
+            context: String::new(),
+        };
         let route = f.route_signal(&sig);
         assert_eq!(route[0], "playful");
     }
@@ -1290,7 +1480,11 @@ mod tests {
         let mut pg = ProgressiveGeneration::new("r1");
         pg.generation_level = 4;
         let phone = PhoneAFriend::new("large", "small");
-        let g = Gravity { value: 0.5, confidence: 0.9, sample_count: 50 };
+        let g = Gravity {
+            value: 0.5,
+            confidence: 0.9,
+            sample_count: 50,
+        };
         assert_eq!(pg.pick_model(&g, &phone), "small");
     }
 
@@ -1340,7 +1534,7 @@ mod tests {
         pg.record_success("m", true);
         pg.record_success("m", true);
         pg.record_success("m", false);
-        assert!((pg.model_efficiency() - (2.0/3.0)).abs() < 1e-10);
+        assert!((pg.model_efficiency() - (2.0 / 3.0)).abs() < 1e-10);
     }
 
     #[test]
@@ -1418,19 +1612,34 @@ mod tests {
         field.register_room("story-room");
 
         // Dev room gets precise signals
-        let precise = GravitySignal { user_style: UserStyle::Precise, response_success: 0.9, timestamp: 1, context: "debug this".into() };
+        let precise = GravitySignal {
+            user_style: UserStyle::Precise,
+            response_success: 0.9,
+            timestamp: 1,
+            context: "debug this".into(),
+        };
         for _ in 0..5 {
             field.record("dev-room", &precise);
         }
 
         // Chat room gets playful signals
-        let playful = GravitySignal { user_style: UserStyle::Playful, response_success: 0.8, timestamp: 2, context: "lol haha".into() };
+        let playful = GravitySignal {
+            user_style: UserStyle::Playful,
+            response_success: 0.8,
+            timestamp: 2,
+            context: "lol haha".into(),
+        };
         for _ in 0..5 {
             field.record("chat-room", &playful);
         }
 
         // Story room gets narrative signals
-        let narrative = GravitySignal { user_style: UserStyle::Narrative, response_success: 0.7, timestamp: 3, context: "once upon a time".into() };
+        let narrative = GravitySignal {
+            user_style: UserStyle::Narrative,
+            response_success: 0.7,
+            timestamp: 3,
+            context: "once upon a time".into(),
+        };
         for _ in 0..5 {
             field.record("story-room", &narrative);
         }
@@ -1441,7 +1650,11 @@ mod tests {
 
         assert!(dev_g < -0.2, "dev-room should be serious, got {}", dev_g);
         assert!(chat_g > 0.2, "chat-room should be playful, got {}", chat_g);
-        assert!(story_g > 0.0, "story-room should be slightly positive, got {}", story_g);
+        assert!(
+            story_g > 0.0,
+            "story-room should be slightly positive, got {}",
+            story_g
+        );
 
         // Routing: a playful signal should route to chat-room first
         let route = field.route_signal(&playful);
