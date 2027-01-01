@@ -6,23 +6,25 @@
 
 ## What This Does
 
+Note on the name: there is no JEPA here (no embeddings, predictor or training). It is keyword scoring, a moving average and a lookup table. No model is called.
+
 This crate implements a **room-based gravity system** for adaptive model parameter selection. Each room (conversation context) carries a single gravity value in [−1, 1] that captures "what shape of response works here." From that one number, the system deterministically derives full model parameters: temperature, prompt style, token budget, top-p, frequency/presence penalties, and more.
 
 The gravity value is updated from interaction signals using an exponential moving average. Playful rooms drift positive; precise rooms drift negative. The system detects user communication style (playful, precise, narrative, Socratic, direct, mixed) from text heuristics and uses it to shape gravity over time.
 
-Beyond single rooms, the crate provides a **GravityField** that manages gravity across all rooms, supports clustering, routing, snapshots, and a **MandelbrotZoom** progressive generation system that iteratively refines parameters from coarse to fine.
+Beyond single rooms, the crate provides a **GravityField** that manages gravity across all rooms, supports clustering, routing, snapshots, and a **MandelbrotZoom** progressive generation system that iteratively subdivides a room into named sub-regions.
 
 ## Key Idea
 
-Most LLM parameter tuning is manual: write prompts, set temperatures, tweak configs. This crate replaces all of that with a single number. One `f64` — the gravity — maps deterministically to a complete model configuration through piecewise-linear functions. It's like zooming into the Mandelbrot set: the input is trivial, but the function that expands it reveals rich structure.
+Most LLM parameter tuning is manual: write prompts, set temperatures, tweak configs. This crate replaces all of that with a single number. One `f64` — the gravity — maps deterministically to a complete model configuration through a five-step lookup table. It's like zooming into the Mandelbrot set: the input is trivial, but the function that expands it reveals rich structure.
 
-The core insight: **you don't need fine-tuning, prompt templates, or configuration files**. You need one number that captures the conversational vibe, and a well-designed function that expands it into model parameters.
+The idea: one number that captures the conversational vibe, and a small function that expands it into model parameters.
 
 ## Install
 
 ```toml
 [dependencies]
-lau-jepa-gravity = "0.1"
+lau-jepa-gravity = "0.2"
 ```
 
 ### Dependencies
@@ -105,9 +107,15 @@ if zoom.should_zoom_in(0.5) {
 ### Phone-a-Friend (Model Routing)
 
 ```rust
-// Large model for complex rooms, small model for simple rooms
+// Large model while a room is new or unsure, small model later
 let paf = PhoneAFriend::new("gpt-4", "gpt-3.5");
-let model = paf.select_model(room.gravity.value, 0.5);
+let mut progress = ProgressiveGeneration::new("my-room");
+progress.promote();
+progress.promote();
+let room = RoomGravity::new("my-room");
+assert_eq!(progress.pick_model(&room.gravity, &paf), "gpt-4");
+// Ask for help when recent responses in the room mostly failed
+let help = paf.should_call(&room);
 ```
 
 ## API Reference
@@ -129,15 +137,15 @@ let model = paf.select_model(room.gravity.value, 0.5);
 | `RoomGravity` | Per-room state: gravity + history + effective params + decay rate |
 | `GravityField` | Map of room names → gravity, with clustering, routing, snapshots |
 | `GravitySnapshot` | Immutable snapshot of room gravity at a point in time |
-| `FieldSummary` | Summary: room count, average gravity, most playful/serious rooms |
+| `GravityFieldSummary` | Summary: room count, average gravity, most playful/serious rooms |
 
 ### Advanced
 
 | Type | Description |
 |------|-------------|
-| `MandelbrotZoom` | Progressive generation: zoom into parameter space for finer control |
+| `MandelbrotZoom` | Zoom into a room: named sub-regions per depth, at most depth 20 |
 | `ProgressiveGeneration` | Track model efficiency across iterations |
-| `PhoneAFriend` | Route between large/small models based on gravity complexity |
+| `PhoneAFriend` | Decide when to call the large model, with a call limit |
 
 ### Key Methods
 
@@ -163,9 +171,9 @@ field.register_room("name");
 field.record("name", &signal);
 field.gravity_of("name");            // → Option<f64>
 field.route_signal(&signal);         // rooms ranked by compatibility
-field.cluster();                     // group rooms by gravity similarity
-field.decay_all();                   // apply time decay to all rooms
-field.snapshot();                    // capture immutable state
+field.field_summary().clusters;      // group rooms by gravity
+field.tick();                        // apply time decay to all rooms
+field.rooms["name"].snapshot();      // capture one room's state
 ```
 
 ## How It Works
@@ -174,7 +182,7 @@ field.snapshot();                    // capture immutable state
 
 2. **Gravity update**: Each interaction produces a combined signal = `style_value × response_success`. The gravity value is updated via exponential moving average with adaptive learning rate α = 1/min(sample_count + 1, 10).
 
-3. **Parameter derivation**: The gravity value maps to `ModelParams` through piecewise-linear functions. Five gravity ranges produce different parameter profiles:
+3. **Parameter derivation**: The gravity value maps to `ModelParams` through a step function. Five gravity ranges produce different parameter profiles:
 
    | Gravity Range | Style | Temperature | Behavior |
    |--------------|-------|-------------|----------|
@@ -186,7 +194,7 @@ field.snapshot();                    // capture immutable state
 
 4. **Field management**: The `GravityField` maintains a HashMap of rooms. It supports clustering (group rooms by gravity proximity), routing (match incoming signals to compatible rooms), and time decay (gravity drifts toward zero over time).
 
-5. **Progressive generation**: The `MandelbrotZoom` starts with coarse parameters and iteratively refines them, measuring complexity at each level and deciding whether to zoom in further.
+5. **Progressive generation**: The `MandelbrotZoom` starts with coarse parameters and splits them into four named sub-regions per step; the caller decides when, using the complexity, error rate or efficiency.
 
 ## The Math
 
@@ -212,7 +220,7 @@ The highest-scoring axis wins. Ties produce `Mixed`.
 
 ### Gravity → Model Parameters
 
-The mapping from gravity value g to model parameters is a piecewise function with five regions. Within each region, scalar parameters are linearly interpolated:
+The mapping from gravity value g to model parameters is a piecewise function with five regions. Within each region the parameters are constant:
 
 ```
 temperature(g) = 0.3  for g < −0.6
@@ -228,11 +236,11 @@ temperature(g) = 0.3  for g < −0.6
 confidence = 1 − 1/(n + 1)
 ```
 
-Approaches 1.0 as sample count n → ∞. Rooms with confidence < 0.3 and sample_count > 5 are flagged for escalation.
+Approaches 1.0 as sample count n → ∞. It counts samples only. Rooms with more than 5 samples whose last five responses average below 0.3 success (or whose confidence was set below 0.3) are flagged for escalation.
 
 ## Tests
 
-79 unit tests covering:
+Unit tests covering:
 - Gravity creation, update, and state queries (playful/serious/balanced)
 - Style detection from text patterns
 - Model parameter derivation for all five gravity ranges
@@ -252,7 +260,7 @@ Run with: `cargo test`
 MIT
 
 ---
-## Conservation Law Integration
-This crate is part of the SuperInstance SEED Tier1 ecosystem, designed to enforce conservation laws across agentic systems. For more information, see:
+## Related
+Part of the SuperInstance ecosystem. It enforces no conservation laws itself.
 - [Conservation Law Documentation](https://github.com/SuperInstance/conservation-law)
 - [SEED SDK Installation Guide](https://github.com/SuperInstance/SuperInstance#quickstart)
